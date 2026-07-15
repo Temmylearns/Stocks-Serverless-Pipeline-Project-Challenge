@@ -1,0 +1,7 @@
+.env
+venv/
+*.tfvars
+.terraform/
+terraform.tfstate*
+__pycache__/
+*.ziptry_real.py
