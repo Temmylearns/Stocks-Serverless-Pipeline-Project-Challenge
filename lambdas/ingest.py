@@ -85,7 +85,6 @@ def fetch_grouped_daily(date_str: str) -> list[dict]:
 def find_top_mover(bars: list[dict], watchlist: list[str]) -> dict | None:
     """From all market bars, find the watchlist ticker with the largest
     absolute percent change between open and close.
-
     Returns None if no watchlist tickers are present (e.g. market holiday).
     """
     top = None

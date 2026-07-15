@@ -7,3 +7,8 @@ output "ingest_function_name" {
   description = "Ingest Lambda function name (for manual invokes/log tailing)"
   value       = aws_lambda_function.ingest.function_name
 }
+
+output "api_url" {
+  description = "Public base URL of the movers API (append /movers)"
+  value       = aws_apigatewayv2_api.movers.api_endpoint
+}

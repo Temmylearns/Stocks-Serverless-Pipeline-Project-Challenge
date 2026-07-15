@@ -1,17 +1,6 @@
 """Backfill the DynamoDB table with the last N trading days.
-
-Run locally AFTER deploying the Terraform stack (the table must exist):
-
-    export MASSIVE_API_KEY=your_key
-    export TABLE_NAME=stock-movers          # match your Terraform output
-    export AWS_PROFILE=your_profile         # or however you auth
-    python3 backfill.py 7
-
-Skips weekends automatically; the ingest handler itself skips market
-holidays (the API returns no results, so nothing is stored).
-
-Note: sleeps 15s between calls to respect the free tier's 5 req/min limit,
-since backfill makes several calls in quick succession.
+Skips weekends
+Note: sleeps 15s between calls
 """
 
 import sys

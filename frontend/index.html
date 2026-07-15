@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Watchlist Movers</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --ink: #0e1420;
+    --panel: #151d2c;
+    --line: #24304a;
+    --text: #e8edf5;
+    --muted: #8a94a8;
+    --gain: #2fbf71;
+    --loss: #e5484d;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--ink);
+    color: var(--text);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 40px 20px 64px;
+  }
+
+  .wrap { max-width: 720px; margin: 0 auto; }
+
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  h1 {
+    font-size: 1.15rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+
+  h1 span { color: var(--muted); font-weight: 400; }
+
+  .asof {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
+  .controls {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: 20px 0 12px;
+  }
+
+  .controls .label {
+    font-size: 0.78rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  .range { display: flex; gap: 6px; }
+
+  .range button {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.78rem;
+    color: var(--muted);
+    background: none;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 4px 10px;
+    cursor: pointer;
+  }
+
+  .range button[aria-pressed="true"] {
+    color: var(--text);
+    border-color: var(--muted);
+  }
+
+  .range button:focus-visible { outline: 2px solid var(--gain); outline-offset: 2px; }
+
+  .row {
+    display: grid;
+    grid-template-columns: 92px 76px 1fr 96px 92px;
+    gap: 14px;
+    align-items: center;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 14px 16px;
+    margin-bottom: 8px;
+  }
+
+  .date, .close, .pct { font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums; }
+
+  .date { font-size: 0.8rem; color: var(--muted); }
+
+  .ticker { font-size: 1rem; font-weight: 600; letter-spacing: 0.03em; }
+
+  .bar-track {
+    height: 6px;
+    background: var(--ink);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+
+  .bar {
+    height: 100%;
+    border-radius: 3px;
+    width: 0;
+    transition: width 500ms ease;
+  }
+
+  .gain .bar { background: var(--gain); }
+  .loss .bar { background: var(--loss); }
+
+  .pct { font-size: 0.95rem; font-weight: 500; text-align: right; }
+  .gain .pct { color: var(--gain); }
+  .loss .pct { color: var(--loss); }
+
+  .close { font-size: 0.8rem; color: var(--muted); text-align: right; }
+
+  .state {
+    text-align: center;
+    color: var(--muted);
+    padding: 48px 16px;
+    font-size: 0.9rem;
+    line-height: 1.6;
+  }
+
+  .state button {
+    margin-top: 12px;
+    font: inherit;
+    color: var(--text);
+    background: none;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 6px 16px;
+    cursor: pointer;
+  }
+
+  footer {
+    margin-top: 28px;
+    font-size: 0.75rem;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  @media (max-width: 560px) {
+    .row { grid-template-columns: 80px 64px 1fr 80px; }
+    .close { display: none; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bar { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Watchlist movers <span>· biggest daily move, up or down</span></h1>
+    <div class="asof" id="asof"></div>
+  </header>
+
+  <div class="controls">
+    <div class="label">AAPL · MSFT · GOOGL · AMZN · TSLA · NVDA</div>
+    <div class="range" role="group" aria-label="Days shown">
+      <button data-limit="7" aria-pressed="true">7d</button>
+      <button data-limit="14" aria-pressed="false">14d</button>
+      <button data-limit="30" aria-pressed="false">30d</button>
+    </div>
+  </div>
+
+  <main id="list" aria-live="polite">
+    <div class="state">Loading the latest movers…</div>
+  </main>
+
+  <footer>Bars show move size relative to the largest move in view. Updated nightly after market close.</footer>
+</div>
+
+<script>
+  // Base URL of the movers API (from `terraform output api_url`), no trailing slash.
+  const API_BASE = "https://t1k0pwevu1.execute-api.us-east-2.amazonaws.com";
+
+  const list = document.getElementById("list");
+  const asof = document.getElementById("asof");
+  const buttons = document.querySelectorAll(".range button");
+
+  buttons.forEach((btn) =>
+    btn.addEventListener("click", () => {
+      buttons.forEach((b) => b.setAttribute("aria-pressed", b === btn));
+      load(btn.dataset.limit);
+    })
+  );
+
+  async function load(limit = 7) {
+    list.innerHTML = '<div class="state">Loading the latest movers…</div>';
+    try {
+      const resp = await fetch(`${API_BASE}/movers?limit=${limit}`);
+      if (!resp.ok) throw new Error(`API responded ${resp.status}`);
+      const data = await resp.json();
+      render(data.movers);
+    } catch (err) {
+      list.innerHTML = `
+        <div class="state">
+          Couldn't reach the movers API (${err.message}).<br />
+          Check your connection, then try again.
+          <br /><button onclick="load()">Retry</button>
+        </div>`;
+    }
+  }
+
+  function render(movers) {
+    if (!movers.length) {
+      list.innerHTML =
+        '<div class="state">No movers recorded yet. The pipeline stores its first result after the next market close.</div>';
+      asof.textContent = "";
+      return;
+    }
+
+    asof.textContent = `as of ${movers[0].date}`;
+    const maxMove = Math.max(...movers.map((m) => Math.abs(m.percent_change)));
+
+    list.innerHTML = movers
+      .map((m) => {
+        const up = m.percent_change >= 0;
+        const width = (Math.abs(m.percent_change) / maxMove) * 100;
+        const sign = up ? "+" : "−";
+        return `
+          <div class="row ${up ? "gain" : "loss"}">
+            <div class="date">${m.date.slice(5)}</div>
+            <div class="ticker">${m.ticker}</div>
+            <div class="bar-track"><div class="bar" data-width="${width}"></div></div>
+            <div class="pct">${sign}${Math.abs(m.percent_change).toFixed(2)}%</div>
+            <div class="close">$${m.closing_price.toFixed(2)}</div>
+          </div>`;
+      })
+      .join("");
+
+    // Let the rows paint at width 0, then animate the bars out.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        document.querySelectorAll(".bar").forEach(
+          (bar) => (bar.style.width = bar.dataset.width + "%")
+        )
+      )
+    );
+  }
+
+  load();
+</script>
+</body>
+</html>
