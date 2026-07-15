@@ -1,6 +1,6 @@
 # terraform.tfvars is gitignored — NEVER commit the real file.
 
-massive_api_key = "***REDACTED-API-KEY***"
+massive_api_key = ""
 
 # Optional overrides:
 # aws_region   = "us-east-1"

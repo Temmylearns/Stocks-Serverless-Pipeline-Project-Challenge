@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, "../lambdas")
 import ingest  # noqa: E402
 
-
+#tracks the last N trading days (Mon-Fri) in YYYY-MM-DD format
 def last_trading_days(n: int) -> list[str]:
     days, cursor = [], datetime.now(timezone.utc) - timedelta(days=1)
     while len(days) < n:
