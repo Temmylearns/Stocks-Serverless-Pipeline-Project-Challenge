@@ -7,6 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
   :root {
     --ink: #0e1420;
@@ -67,6 +68,54 @@
     text-transform: uppercase;
     letter-spacing: 0.08em;
   }
+
+  .tickers { display: flex; align-items: center; gap: 6px; }
+
+  .tickers button {
+    font: inherit;
+    font-size: 0.78rem;
+    color: var(--muted);
+    background: none;
+    border: none;
+    padding: 2px 4px;
+    border-radius: 4px;
+    cursor: pointer;
+    letter-spacing: 0.08em;
+  }
+
+  .tickers button:hover { color: var(--text); }
+
+  .tickers button.active {
+    color: var(--text);
+    background: var(--line);
+  }
+
+  .row.dimmed { opacity: 0.25; }
+
+  .charts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 14px 16px;
+  }
+
+  .panel h2 {
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: 10px;
+  }
+
+  .chart-box { position: relative; height: 180px; }
 
   .range { display: flex; gap: 6px; }
 
@@ -158,6 +207,7 @@
   @media (max-width: 560px) {
     .row { grid-template-columns: 80px 64px 1fr 80px; }
     .close { display: none; }
+    .charts { grid-template-columns: 1fr; }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -173,12 +223,30 @@
   </header>
 
   <div class="controls">
-    <div class="label">AAPL · MSFT · GOOGL · AMZN · TSLA · NVDA</div>
+    <div class="label tickers" role="group" aria-label="Highlight ticker">
+      <button data-ticker="AAPL">AAPL</button><span>·</span>
+      <button data-ticker="MSFT">MSFT</button><span>·</span>
+      <button data-ticker="GOOGL">GOOGL</button><span>·</span>
+      <button data-ticker="AMZN">AMZN</button><span>·</span>
+      <button data-ticker="TSLA">TSLA</button><span>·</span>
+      <button data-ticker="NVDA">NVDA</button>
+    </div>
     <div class="range" role="group" aria-label="Days shown">
       <button data-limit="7" aria-pressed="true">7d</button>
       <button data-limit="14" aria-pressed="false">14d</button>
       <button data-limit="30" aria-pressed="false">30d</button>
     </div>
+  </div>
+
+  <div class="charts">
+    <section class="panel">
+      <h2>Trend · % change</h2>
+      <div class="chart-box"><canvas id="lineChart"></canvas></div>
+    </section>
+    <section class="panel">
+      <h2>Daily move size</h2>
+      <div class="chart-box"><canvas id="barChart"></canvas></div>
+    </section>
   </div>
 
   <main id="list" aria-live="polite">
@@ -196,12 +264,122 @@
   const asof = document.getElementById("asof");
   const buttons = document.querySelectorAll(".range button");
 
+  let lineChart = null;
+  let activeTicker = null;
+  let barChart = null;
+  let chartData = [];
+
+  const css = getComputedStyle(document.documentElement);
+  const C = {
+    gain: css.getPropertyValue("--gain").trim(),
+    loss: css.getPropertyValue("--loss").trim(),
+    line: css.getPropertyValue("--line").trim(),
+    muted: css.getPropertyValue("--muted").trim(),
+  };
+
+  const mono = { family: "'IBM Plex Mono', monospace", size: 10 };
+
+  function pointColors(chron) {
+    // Hex colors + alpha suffix works because CSS vars are hex values.
+    return chron.map((m) => {
+      const base = m.percent_change >= 0 ? C.gain : C.loss;
+      const dimmed = activeTicker !== null && m.ticker !== activeTicker;
+      return dimmed ? base + "33" : base;
+    });
+  }
+
+  const commonOpts = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: {
+          label: (ctx) => {
+            const m = ctx.raw.mover;
+            return ` ${m.ticker}  ${m.percent_change >= 0 ? "+" : ""}${m.percent_change.toFixed(2)}%  ($${m.closing_price.toFixed(2)})`;
+          },
+        },
+      },
+    },
+    scales: {
+      x: { grid: { color: C.line }, ticks: { color: C.muted, font: mono } },
+      y: { grid: { color: C.line }, ticks: { color: C.muted, font: mono, callback: (v) => v + "%" } },
+    },
+  };
+
+  function renderCharts(movers) {
+    const chron = [...movers].reverse();
+    chartData = chron;
+    const labels = chron.map((m) => m.date.slice(5));
+    const points = chron.map((m) => ({ x: m.date.slice(5), y: m.percent_change, mover: m }));
+    const colors = pointColors(chron);
+
+    lineChart?.destroy();
+    barChart?.destroy();
+
+    lineChart = new Chart(document.getElementById("lineChart"), {
+      type: "line",
+      data: {
+        labels,
+        datasets: [{
+          data: points,
+          borderColor: C.muted,
+          pointBackgroundColor: colors,
+          pointBorderColor: colors,
+          pointRadius: 4,
+          tension: 0.3,
+        }],
+      },
+      options: commonOpts,
+    });
+
+    barChart = new Chart(document.getElementById("barChart"), {
+      type: "bar",
+      data: {
+        labels,
+        datasets: [{
+          data: points,
+          backgroundColor: colors,
+          borderRadius: 3,
+        }],
+      },
+      options: commonOpts,
+    });
+  }
+
   buttons.forEach((btn) =>
     btn.addEventListener("click", () => {
       buttons.forEach((b) => b.setAttribute("aria-pressed", b === btn));
       load(btn.dataset.limit);
     })
   );
+
+  document.querySelectorAll(".tickers button").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      activeTicker = activeTicker === btn.dataset.ticker ? null : btn.dataset.ticker;
+      document.querySelectorAll(".tickers button").forEach((b) =>
+        b.classList.toggle("active", b.dataset.ticker === activeTicker)
+      );
+      applyHighlight();
+    })
+  );
+
+  function applyHighlight() {
+    document.querySelectorAll("#list .row").forEach((row) => {
+      const ticker = row.querySelector(".ticker").textContent;
+      row.classList.toggle("dimmed", activeTicker !== null && ticker !== activeTicker);
+    });
+
+    if (chartData.length && lineChart && barChart) {
+      const colors = pointColors(chartData);
+      lineChart.data.datasets[0].pointBackgroundColor = colors;
+      lineChart.data.datasets[0].pointBorderColor = colors;
+      barChart.data.datasets[0].backgroundColor = colors;
+      lineChart.update();
+      barChart.update();
+    }
+  }
 
   async function load(limit = 7) {
     list.innerHTML = '<div class="state">Loading the latest movers…</div>';
@@ -227,6 +405,8 @@
       asof.textContent = "";
       return;
     }
+
+    renderCharts(movers);
 
     asof.textContent = `as of ${movers[0].date}`;
     const maxMove = Math.max(...movers.map((m) => Math.abs(m.percent_change)));
@@ -255,6 +435,8 @@
         )
       )
     );
+
+    applyHighlight();
   }
 
   load();

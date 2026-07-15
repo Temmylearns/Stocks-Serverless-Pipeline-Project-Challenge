@@ -12,6 +12,7 @@ Design notes:
   from the ingest function, which can only PutItem).
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ CORS_HEADERS = {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*",  # public, read-only data
     "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Cache-Control": "public, max-age=3600", #caches for 1 hour
 }
 
 
@@ -45,15 +47,19 @@ class DecimalEncoder(json.JSONEncoder):
 
 def _response(status_code: int, body: dict) -> dict:
     """Shape a response the way API Gateway's Lambda proxy integration expects."""
+    body_json = json.dumps(body, cls=DecimalEncoder)
+    headers = dict(CORS_HEADERS)
+    if status_code == 200: #add an ETag for caching if successful
+        headers["ETag"] = hashlib.md5(body_json.encode()).hexdigest()
     return {
         "statusCode": status_code,
-        "headers": CORS_HEADERS,
+        "headers": headers,
         "body": json.dumps(body, cls=DecimalEncoder),
     }
 
 
 def _parse_limit(event: dict) -> int:
-    """Optional ?limit= query param, clamped to a sane range."""
+    """Optional ?limit= query param, clamped to a sane range. (pagonation)"""
     params = event.get("queryStringParameters") or {}
     try:
         limit = int(params.get("limit", DEFAULT_LIMIT))

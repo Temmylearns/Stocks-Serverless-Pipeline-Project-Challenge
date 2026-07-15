@@ -1,5 +1,4 @@
-"""Local tests for the ingest logic — no AWS or network needed.
-
+"""Local tests for the ingest logic 
 Run: python3 test_ingest.py
 """
 
