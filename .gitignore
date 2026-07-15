@@ -5,3 +5,5 @@ venv/
 terraform.tfstate*
 __pycache__/
 *.ziptry_real.py
+out.json
+terraform/build/
