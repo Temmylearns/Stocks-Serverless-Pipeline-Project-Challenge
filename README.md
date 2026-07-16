@@ -312,8 +312,7 @@ scoped to this project's resources (`stock-movers-*` ARNs), not
   intentional for this demo, but not suitable for private stock data.
 
 ## Tech stack
-# Tech Stack for Stocks Serverless Pipeline
-## **Cloud & Infrastructure**
+### **Cloud & Infrastructure**
 - **AWS** (Free Tier)
   - Lambda (compute)
   - DynamoDB (database)
@@ -323,25 +322,25 @@ scoped to this project's resources (`stock-movers-*` ARNs), not
   - Secrets Manager (API key storage)
   - CloudWatch (logging & monitoring)
   - IAM (access control)
-## **Infrastructure as Code**
+###  **Infrastructure as Code**
 - **Terraform** (provisioning & configuration)
 - **HCL** (Terraform configuration language)
-## **Backend/Processing**
+###  **Backend/Processing**
 - **Python 3.12** (Lambda functions)
 - **Requests library** (HTTP calls to stock API)
-## **Frontend**
+###  **Frontend**
 - **HTML/CSS/JavaScript** (vanilla, no frameworks)
 - **Chart.js** (data visualization)
 - **S3 static website hosting**
-## **External Services**
+###  **External Services**
 - **Massive API** (free-tier stock market data)
-## **CI/CD & Deployment**
+###  **CI/CD & Deployment**
 - **GitHub Actions** (continuous integration/deployment)
 - **GitHub OIDC** (authentication for AWS, no stored keys)
 - **Git/GitHub** (version control)
-## **Testing**
+###  **Testing**
 - **Python unittest** (unit tests for Lambda functions)
-## **Development**
+###  **Development**
 - **AWS CLI** (credential management & AWS operations)
 
 
