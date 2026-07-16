@@ -3,15 +3,15 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Watchlist Movers</title>
+<title>Stock Serverless Pipeline</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
   :root {
-    --ink: #0e1420;
-    --panel: #151d2c;
+    --ink: #0d2450;
+    --panel: #021f2a;
     --line: #24304a;
     --text: #e8edf5;
     --muted: #8a94a8;
@@ -92,6 +92,26 @@
 
   .row.dimmed { opacity: 0.25; }
 
+  .winner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+
+  .winner-ticker {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 1.9rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
+  .winner-stats { text-align: right; }
+
+  .winner-stats .pct { font-size: 1.2rem; }
+
+  .winner-stats .close { margin-top: 2px; }
+
   .charts {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -136,6 +156,36 @@
   }
 
   .range button:focus-visible { outline: 2px solid var(--gain); outline-offset: 2px; }
+
+  .pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin: 4px 0 12px;
+  }
+
+  .pager button {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.78rem;
+    color: var(--muted);
+    background: none;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 4px 10px;
+    cursor: pointer;
+  }
+
+  .pager button:hover:not(:disabled) { color: var(--text); }
+  .pager button:disabled { opacity: 0.35; cursor: default; }
+  .pager button:focus-visible { outline: 2px solid var(--gain); outline-offset: 2px; }
+
+  .pager-label {
+    font-family: "IBM Plex Mono", monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
 
   .row {
     display: grid;
@@ -218,7 +268,7 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>Watchlist movers <span>· biggest daily move, up or down</span></h1>
+    <h1>Stock Serverless Pipeline <span>· biggest daily move, up or down</span></h1>
     <div class="asof" id="asof"></div>
   </header>
 
@@ -238,6 +288,17 @@
     </div>
   </div>
 
+  <section class="panel winner" id="winnerCard">
+    <div>
+      <h2>Latest winner</h2>
+      <div class="winner-ticker" id="winnerTicker">—</div>
+    </div>
+    <div class="winner-stats">
+      <div class="pct" id="winnerPct">—</div>
+      <div class="close" id="winnerClose">—</div>
+    </div>
+  </section>
+
   <div class="charts">
     <section class="panel">
       <h2>Trend · % change</h2>
@@ -253,6 +314,8 @@
     <div class="state">Loading the latest movers…</div>
   </main>
 
+  <div class="pager" id="pager"></div>
+
   <footer>Bars show move size relative to the largest move in view. Updated nightly after market close.</footer>
 </div>
 
@@ -262,12 +325,17 @@
 
   const list = document.getElementById("list");
   const asof = document.getElementById("asof");
+  const pager = document.getElementById("pager");
   const buttons = document.querySelectorAll(".range button");
+
+  const PAGE_SIZE = 7;
 
   let lineChart = null;
   let activeTicker = null;
   let barChart = null;
   let chartData = [];
+  let allMovers = [];
+  let currentPage = 0;
 
   const css = getComputedStyle(document.documentElement);
   const C = {
@@ -398,20 +466,32 @@
     }
   }
 
-  function render(movers) {
-    if (!movers.length) {
-      list.innerHTML =
-        '<div class="state">No movers recorded yet. The pipeline stores its first result after the next market close.</div>';
-      asof.textContent = "";
+  function renderWinner(m) {
+    const card = document.getElementById("winnerCard");
+    if (!m) {
+      card.classList.remove("gain", "loss");
+      document.getElementById("winnerTicker").textContent = "—";
+      document.getElementById("winnerPct").textContent = "—";
+      document.getElementById("winnerClose").textContent = "—";
       return;
     }
+    const up = m.percent_change >= 0;
+    card.classList.toggle("gain", up);
+    card.classList.toggle("loss", !up);
+    document.getElementById("winnerTicker").textContent = m.ticker;
+    document.getElementById("winnerPct").textContent =
+      `${up ? "+" : "−"}${Math.abs(m.percent_change).toFixed(2)}%`;
+    document.getElementById("winnerClose").textContent =
+      `$${m.closing_price.toFixed(2)} · ${m.date}`;
+  }
 
-    renderCharts(movers);
+  // Renders one page of `allMovers` into the row list. Bar width is scaled
+  // against the largest move across the whole fetched range (not just this
+  // page), so bars don't rescale visually as you page through.
+  function renderList(pageMovers) {
+    const maxMove = Math.max(...allMovers.map((m) => Math.abs(m.percent_change)));
 
-    asof.textContent = `as of ${movers[0].date}`;
-    const maxMove = Math.max(...movers.map((m) => Math.abs(m.percent_change)));
-
-    list.innerHTML = movers
+    list.innerHTML = pageMovers
       .map((m) => {
         const up = m.percent_change >= 0;
         const width = (Math.abs(m.percent_change) / maxMove) * 100;
@@ -437,6 +517,67 @@
     );
 
     applyHighlight();
+  }
+
+  // Prev/Next controls for paging through `allMovers` 7 rows at a time.
+  // Hidden entirely when everything already fits on one page (e.g. the 7d view).
+  function renderPager() {
+    const total = allMovers.length;
+    const totalPages = Math.ceil(total / PAGE_SIZE);
+
+    if (totalPages <= 1) {
+      pager.innerHTML = "";
+      return;
+    }
+
+    const start = currentPage * PAGE_SIZE + 1;
+    const end = Math.min(start + PAGE_SIZE - 1, total);
+
+    pager.innerHTML = `
+      <button id="prevPage" ${currentPage === 0 ? "disabled" : ""}>‹ Prev 7</button>
+      <span class="pager-label">${start}–${end} of ${total}</span>
+      <button id="nextPage" ${currentPage >= totalPages - 1 ? "disabled" : ""}>Next 7 ›</button>
+    `;
+
+    document.getElementById("prevPage").addEventListener("click", () => {
+      if (currentPage > 0) {
+        currentPage--;
+        renderPage();
+      }
+    });
+    document.getElementById("nextPage").addEventListener("click", () => {
+      if (currentPage < totalPages - 1) {
+        currentPage++;
+        renderPage();
+      }
+    });
+  }
+
+  function renderPage() {
+    const start = currentPage * PAGE_SIZE;
+    renderList(allMovers.slice(start, start + PAGE_SIZE));
+    renderPager();
+  }
+
+  function render(movers) {
+    if (!movers.length) {
+      list.innerHTML =
+        '<div class="state">No movers recorded yet. The pipeline stores its first result after the next market close.</div>';
+      asof.textContent = "";
+      renderWinner(null);
+      allMovers = [];
+      currentPage = 0;
+      pager.innerHTML = "";
+      return;
+    }
+
+    renderWinner(movers[0]);
+    renderCharts(movers); // charts always span the full fetched range, independent of paging
+
+    asof.textContent = `as of ${movers[0].date}`;
+    allMovers = movers;
+    currentPage = 0;
+    renderPage();
   }
 
   load();
