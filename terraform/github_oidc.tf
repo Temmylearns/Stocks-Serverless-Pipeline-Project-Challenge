@@ -27,7 +27,7 @@ resource "aws_iam_role" "github_actions" {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
         }
         StringLike = {
-          "token.actions.githubusercontent.com:sub" = "repo:Temmylearns@204224699/stocks-serverless-pipeline@1301931124:ref:refs/heads/main"
+         "token.actions.githubusercontent.com:sub" = "repo:Temmylearns@204224699/Stocks-Serverless-Pipeline-Project-Challenge@*:ref:refs/heads/main"
         }
       }
     }]
