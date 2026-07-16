@@ -5,8 +5,7 @@ A fully automated, serverless pipeline that tracks a watchlist of tech stocks
 most (by absolute % change) each trading day, and displays the history on a
 public dashboard.
 
-Built entirely on AWS Free Tier resources, provisioned with Terraform — no
-console clicking.
+Built entirely on AWS Free Tier resources, provisioned with Terraform
 
 ## Architecture
 
