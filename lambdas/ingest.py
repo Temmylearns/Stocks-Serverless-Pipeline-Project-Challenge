@@ -136,12 +136,6 @@ def store_result(date_str: str, mover: dict) -> None:
 
 
 def resolve_date(event: dict) -> str:
-    """Use an explicit date from the event (backfill), else yesterday UTC.
-
-    The cron fires late evening US time; by then the just-closed session is
-    'today' in ET but may be 'yesterday' in UTC, so an explicit date always
-    wins when provided.
-    """
     if event and event.get("date"):
         return event["date"]
     return (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")

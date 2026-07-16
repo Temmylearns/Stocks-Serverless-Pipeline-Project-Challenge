@@ -71,10 +71,14 @@ day's grouped bars for the whole US market in a single API call (to stay
 under the free tier's 5 req/min limit), filters down to the watchlist,
 computes `((close - open) / open) * 100` per ticker, and writes only the
 single largest absolute mover to DynamoDB — one row per date, keyed by date
-so re-running a day overwrites cleanly. If the market was closed that day
-(weekend/holiday), it exits without writing anything. Transient API failures
-(HTTP 429/5xx, network errors) are retried up to 4 times with exponential
-backoff before the invocation fails.
+so re-running a day overwrites cleanly. It always requests the *prior*
+trading day, never the one that just closed — the free-tier API key returns
+`NOT_AUTHORIZED` for same-day data (verified empirically, not a documented
+delay), so the dashboard's newest row is always one day behind "today" by
+necessity. If the market was closed that day (weekend/holiday), it exits
+without writing anything. Transient API failures (HTTP 429/5xx, network
+errors) are retried up to 4 times with exponential backoff before the
+invocation fails.
 
 **Read** (`lambdas/read.py`, behind `GET /movers`): scans the table, sorts by
 date descending, and returns the most recent 7 entries by default (override
@@ -207,6 +211,10 @@ exposed) if DynamoDB is unreachable.
 - **Stock API failures/rate limits**: `ingest.py` retries HTTP 429s and 5xxs
   up to 4 times with exponential backoff before giving up; non-retryable
   4xx errors are logged and raised immediately.
+- **Same-day data isn't available on the free tier**: the API returns
+  `NOT_AUTHORIZED` for the current day, so ingest always requests yesterday's
+  close instead — this is why the newest row on the dashboard is always one
+  day behind, not a bug in the cron or its date math.
 - **No market data that day** (weekend/holiday): ingest exits cleanly with
   `{"stored": false, "reason": "no market data"}` instead of erroring.
 - **Idempotent writes**: the table's partition key is the date string, so
