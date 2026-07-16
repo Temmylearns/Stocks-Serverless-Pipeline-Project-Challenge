@@ -7,10 +7,12 @@ public dashboard.
 
 Built entirely on AWS Free Tier resources, provisioned with Terraform
 
+**Live dashboard:** http://stock-movers-site-099623381517.s3-website.us-east-2.amazonaws.com
+
 ## Architecture
 
 ```
-EventBridge (cron, daily @ 22:00 UTC)
+EventBridge (cron, daily @ 6:00 UTC)
         │
         ▼
 Lambda: ingest.py ──► Massive market data API (grouped daily bars)
@@ -250,3 +252,32 @@ exposed) if DynamoDB is unreachable.
   than an automatic retry queue.
 - **Frontend API URL is hardcoded**, not templated by Terraform — see step 5
   of deployment. A follow-up would inject it at build/upload time instead.
+- **Terraform over CDK/Serverless Framework**: chosen for `plan`/`apply`
+  visibility — every IAM change is diffed before it lands, which matters most
+  for `github_oidc.tf` — and for not being locked into one cloud's own deploy
+  engine the way CDK/Serverless Framework (both just generate CloudFormation
+  underneath) are. Trade-off: HCL has no real functions or loops, so
+  `ingest_lambda.tf` and `read_lambda.tf` repeat structure (the assume-role
+  trust doc, the log-write permissions block) that a CDK construct could
+  deduplicate. Acceptable at 2 Lambdas; worth reconsidering at 20.
+- **DynamoDB: single partition key (`date`), no sort key, no GSI, full
+  `Scan` on read**: the only access patterns needed are "one row per day"
+  and "give me the last N sorted by date," and a GSI would double write
+  cost for a query pattern (e.g. "history for one ticker") nobody's asked
+  for. At real scale, the fix is a constant partition key with `date` as a
+  sort key, turning reads into a native `Query` instead of a full `Scan` —
+  not built now because it would solve a scale problem that doesn't exist
+  yet at 1 row/day.
+- **Ingest runs the morning after, not right after market close**: the
+  original design scheduled the cron for right after close (22:00 UTC), but
+  in practice the Massive API's free tier rejects the current day's data
+  outright (`NOT_AUTHORIZED: "Attempted to request today's data before end
+  of day"`, confirmed against the live API) — not a documented delay, an
+  authorization wall tracked in US market time. Since `resolve_date()`
+  already only ever requests the prior trading day, running the job that
+  same evening buys nothing: the data isn't obtainable yet regardless of
+  what hour it's requested. Moving the schedule to the following morning
+  doesn't change data freshness at all (it's the same "yesterday" either
+  way) and made the job's timing easier to reason about and observe. The
+  trade-off is purely cosmetic: `eventbridge.tf`'s schedule no longer maps
+  to "right after close," so that framing was removed from its comments.

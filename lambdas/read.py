@@ -59,7 +59,7 @@ def _response(status_code: int, body: dict) -> dict:
 
 
 def _parse_limit(event: dict) -> int:
-    """Optional ?limit= query param, clamped to a sane range. (pagonation)"""
+    """Optional ?limit= query param, clamped to a sane range. (pagination)"""
     params = event.get("queryStringParameters") or {}
     try:
         limit = int(params.get("limit", DEFAULT_LIMIT))

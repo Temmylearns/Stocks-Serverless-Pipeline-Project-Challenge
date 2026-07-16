@@ -1,9 +1,10 @@
-# Daily trigger: fires at 10pm UTC (after US market close at 8/9pm UTC
-# depending on DST), invoking the ingest Lambda with an empty event so
-# it defaults to the just-closed trading day.
+# Daily trigger: invokes the ingest Lambda with an empty event, so it
+# defaults to the most recent trading day the API will actually authorize
+# (yesterday UTC — see resolve_date() in ingest.py). Schedule time is set
+# by var.ingest_schedule, in UTC.
 resource "aws_cloudwatch_event_rule" "daily_ingest" {
   name                = "${var.project_name}-daily-ingest"
-  description         = "Runs the stock mover ingest once per day after market close"
+  description         = "Runs the stock mover ingest once per day"
   schedule_expression = var.ingest_schedule
 }
 
