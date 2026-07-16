@@ -31,26 +31,6 @@ The ingest path (EventBridge → ingest Lambda → DynamoDB) and the read path
 functions, different IAM roles, different permissions. Ingest can only
 `PutItem`; read can only `Scan`.
 
-## Design Decisions
-
-A few choices here follow enterprise infrastructure patterns rather than the
-minimum needed for a demo:
-
-- **Secrets in AWS Secrets Manager, not a Lambda env var**: an env var is
-  visible in plaintext in the Lambda console and in Terraform state. Secrets
-  Manager keeps the value out of both — Terraform only manages the secret's
-  existence, the value is set out-of-band — and every read is logged to
-  CloudTrail, giving an audit trail of who/what accessed it and when.
-- **CloudWatch logs + alarms, not silent failures**: `cloudwatch.tf` sets
-  30-day log retention on both Lambdas and an alarm on the ingest Lambda's
-  `Errors` metric. The alarm currently has no SNS subscriber, but the monitoring path is in place.
-- **Remote state in S3, not a local `.tfstate` file**: local state is a
-  single point of failure (one machine's disk) and can't be shared across a
-  team or CI — GitHub Actions would have nothing to diff against otherwise.
-  `backend.tf` stores state in S3 with locking, making it durable and safe
-  for concurrent access, the same reason every production Terraform setup
-  uses a remote backend.
-
 ## Repo layout
 
 ```
