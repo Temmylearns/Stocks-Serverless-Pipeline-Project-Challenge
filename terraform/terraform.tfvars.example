@@ -1,6 +1,6 @@
 # terraform.tfvars is gitignored — NEVER commit the real file.
-
-massive_api_key = ""
+# The Massive API key now lives in Secrets Manager, set out-of-band via
+# `aws secretsmanager put-secret-value` — it's no longer a Terraform variable.
 
 # Optional overrides:
 # aws_region   = "us-east-1"

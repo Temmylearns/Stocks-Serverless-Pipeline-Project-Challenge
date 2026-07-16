@@ -26,7 +26,6 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 API_BASE = os.environ.get("MASSIVE_API_BASE", "https://api.massive.com")
-API_KEY = os.environ.get("MASSIVE_API_KEY", "")
 TABLE_NAME = os.environ.get("TABLE_NAME", "stock-movers")
 WATCHLIST = [
     t.strip().upper()
@@ -38,6 +37,22 @@ WATCHLIST = [
 
 MAX_RETRIES = 4
 BACKOFF_BASE_SECONDS = 2
+
+_api_key_cache = None
+
+
+def get_api_key() -> str:
+    """Fetch the API key from Secrets Manager, once per container.
+
+    Lambda containers get reused between invocations, so this caches the
+    value at module scope instead of fetching it on every run.
+    """
+    global _api_key_cache
+    if _api_key_cache is None:
+        client = boto3.client("secretsmanager")
+        resp = client.get_secret_value(SecretId=os.environ["API_KEY_SECRET"])
+        _api_key_cache = resp["SecretString"]
+    return _api_key_cache
 
 
 def _http_get_json(url: str) -> dict:
@@ -58,6 +73,7 @@ def _http_get_json(url: str) -> dict:
                 last_error = e
                 time.sleep(wait)
                 continue
+            logger.error("Non-retryable HTTP %s from API: %s", e.code, e.read().decode("utf-8", "replace"))
             raise  # 4xx other than 429 won't fix itself; fail loudly
         except urllib.error.URLError as e:
             wait = BACKOFF_BASE_SECONDS * (2 ** attempt)
@@ -74,7 +90,7 @@ def fetch_grouped_daily(date_str: str) -> list[dict]:
     """Fetch daily OHLC bars for the entire US stock market for one date."""
     url = (
         f"{API_BASE}/v2/aggs/grouped/locale/us/market/stocks/{date_str}"
-        f"?adjusted=true&apiKey={API_KEY}"
+        f"?adjusted=true&apiKey={get_api_key()}"
     )
     data = _http_get_json(url)
     if data.get("status") not in ("OK", "DELAYED"):

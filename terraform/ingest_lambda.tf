@@ -30,6 +30,12 @@ data "aws_iam_policy_document" "ingest_permissions" {
   }
 
   statement {
+    sid       = "ReadApiKeySecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.massive_api_key.arn]
+  }
+
+  statement {
     sid = "WriteLogs"
     actions = [
       "logs:CreateLogGroup",
@@ -60,9 +66,9 @@ resource "aws_lambda_function" "ingest" {
 
   environment {
     variables = {
-      TABLE_NAME      = aws_dynamodb_table.movers.name
-      WATCHLIST       = join(",", var.watchlist)
-      MASSIVE_API_KEY = var.massive_api_key
+      TABLE_NAME     = aws_dynamodb_table.movers.name
+      WATCHLIST      = join(",", var.watchlist)
+      API_KEY_SECRET = aws_secretsmanager_secret.massive_api_key.name
     }
   }
 }

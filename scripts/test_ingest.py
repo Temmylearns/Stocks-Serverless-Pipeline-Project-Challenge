@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
-os.environ.setdefault("MASSIVE_API_KEY", "test-key")
+os.environ.setdefault("API_KEY_SECRET", "test-secret")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lambdas"))
 
 # boto3 is preinstalled in the Lambda runtime; stub it for local runs
@@ -59,12 +59,20 @@ class TestFindTopMover(unittest.TestCase):
 
 
 class TestHandler(unittest.TestCase):
+    def setUp(self):
+        # The API key is cached at module scope between invocations (see
+        # get_api_key); reset it so each test's mocked secret is used fresh.
+        ingest._api_key_cache = None
+
     @patch("ingest.boto3")
     @patch("ingest._http_get_json")
     def test_end_to_end_with_explicit_date(self, mock_get, mock_boto3):
         mock_get.return_value = {"status": "OK", "results": SAMPLE_BARS}
         mock_table = MagicMock()
         mock_boto3.resource.return_value.Table.return_value = mock_table
+        mock_boto3.client.return_value.get_secret_value.return_value = {
+            "SecretString": "test-key"
+        }
 
         result = ingest.handler({"date": "2026-07-13"}, None)
 
@@ -82,6 +90,9 @@ class TestHandler(unittest.TestCase):
     @patch("ingest._http_get_json")
     def test_weekend_stores_nothing(self, mock_get, mock_boto3):
         mock_get.return_value = {"status": "OK", "results": []}
+        mock_boto3.client.return_value.get_secret_value.return_value = {
+            "SecretString": "test-key"
+        }
         result = ingest.handler({"date": "2026-07-12"}, None)
         self.assertFalse(result["stored"])
         mock_boto3.resource.return_value.Table.return_value.put_item.assert_not_called()
