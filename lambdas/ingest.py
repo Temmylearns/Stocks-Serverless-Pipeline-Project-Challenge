@@ -121,7 +121,7 @@ def find_top_mover(bars: list[dict], watchlist: list[str]) -> dict | None:
             }
     return top
 
-
+# Store the result in DynamoDB
 def store_result(date_str: str, mover: dict) -> None:
     """Write the day's winner to DynamoDB (idempotent: same date overwrites)."""
     table = boto3.resource("dynamodb").Table(TABLE_NAME)

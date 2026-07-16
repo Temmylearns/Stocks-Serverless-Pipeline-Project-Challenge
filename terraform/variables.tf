@@ -20,7 +20,6 @@ variable "watchlist" {
 }
 
 variable "ingest_schedule" {
-  description = "EventBridge cron for the daily ingest, in UTC. Since the free-tier API embargoes same-day data regardless of what time this runs, timing relative to market close doesn't affect data freshness — pick whatever's convenient (e.g. cron(15 13 * * ? *) = 8:15am CDT)."
-  type        = string
-  default     = "cron(0 11 * * ? *)"
+  description = "EventBridge cron for the daily ingest, in UTC. Set to 6:00 UTC — before the US market opens"
+  default     = "cron(0 6 * * ? *)"
 }

@@ -1,11 +1,10 @@
 # Stocks Serverless Pipeline
 
-A fully automated, serverless pipeline that tracks a watchlist of tech stocks
-(`AAPL`, `MSFT`, `GOOGL`, `AMZN`, `TSLA`, `NVDA`), records which one moved the
-most (by absolute % change) each trading day, and displays the history on a
-public dashboard.
+A serverless pipeline that tracks a watchlist of tech stocks (`AAPL`, `MSFT`,
+`GOOGL`, `AMZN`, `TSLA`, `NVDA`), records the largest mover (by absolute %
+change) each trading day, and displays the history on a public dashboard.
 
-Built entirely on AWS Free Tier resources, provisioned with Terraform
+Built entirely on AWS Free Tier resources, provisioned with Terraform.
 
 **Live dashboard:** http://stock-movers-site-099623381517.s3-website.us-east-2.amazonaws.com
 
@@ -27,15 +26,35 @@ Lambda: read.py ◄── API Gateway (HTTP API)  GET /movers
 S3 static website (frontend/index.html — vanilla JS + Chart.js)
 ```
 
-The ingestion path (EventBridge → ingest Lambda → DynamoDB) and the retrieval
-path (API Gateway → read Lambda → DynamoDB) are fully separated — different
-Lambda functions, different IAM roles, different permissions. The ingest role
-can only `PutItem`; the read role can only `Scan`.
+The ingest path (EventBridge → ingest Lambda → DynamoDB) and the read path
+(API Gateway → read Lambda → DynamoDB) are fully separated: different Lambda
+functions, different IAM roles, different permissions. Ingest can only
+`PutItem`; read can only `Scan`.
+
+## Design Decisions
+
+A few choices here follow enterprise infrastructure patterns rather than the
+minimum needed for a demo:
+
+- **Secrets in AWS Secrets Manager, not a Lambda env var**: an env var is
+  visible in plaintext in the Lambda console and in Terraform state. Secrets
+  Manager keeps the value out of both — Terraform only manages the secret's
+  existence, the value is set out-of-band — and every read is logged to
+  CloudTrail, giving an audit trail of who/what accessed it and when.
+- **CloudWatch logs + alarms, not silent failures**: `cloudwatch.tf` sets
+  30-day log retention on both Lambdas and an alarm on the ingest Lambda's
+  `Errors` metric. The alarm currently has no SNS subscriber, but the monitoring path is in place.
+- **Remote state in S3, not a local `.tfstate` file**: local state is a
+  single point of failure (one machine's disk) and can't be shared across a
+  team or CI — GitHub Actions would have nothing to diff against otherwise.
+  `backend.tf` stores state in S3 with locking, making it durable and safe
+  for concurrent access, the same reason every production Terraform setup
+  uses a remote backend.
 
 ## Repo layout
 
 ```
-terraform/          IaC — one file per concern (see below)
+terraform/          IaC — one file per concern (see table below for detail)
 lambdas/
   ingest.py          daily cron job: fetch, compute top mover, store
   read.py            API handler: GET /movers
@@ -69,18 +88,16 @@ scripts/
 ## How it works
 
 **Ingest** (`lambdas/ingest.py`, triggered daily by EventBridge): fetches one
-day's grouped bars for the whole US market in a single API call (to stay
-under the free tier's 5 req/min limit), filters down to the watchlist,
-computes `((close - open) / open) * 100` per ticker, and writes only the
-single largest absolute mover to DynamoDB — one row per date, keyed by date
-so re-running a day overwrites cleanly. It always requests the *prior*
-trading day, never the one that just closed — the free-tier API key returns
-`NOT_AUTHORIZED` for same-day data (verified empirically, not a documented
-delay), so the dashboard's newest row is always one day behind "today" by
-necessity. If the market was closed that day (weekend/holiday), it exits
-without writing anything. Transient API failures (HTTP 429/5xx, network
-errors) are retried up to 4 times with exponential backoff before the
-invocation fails.
+day's grouped bars for the whole US market in a single API call (stays under
+the free tier's 5 req/min limit), filters to the watchlist, computes
+`((close - open) / open) * 100` per ticker, and writes only the largest
+absolute mover to DynamoDB — one row per date, keyed by date, so re-running
+a day overwrites cleanly. It always requests the prior trading day: the
+free-tier API key returns `NOT_AUTHORIZED` for same-day data, so the
+dashboard's newest row is always one day behind. If the market was closed
+that day, it exits without writing anything. Transient API failures (HTTP
+429/5xx, network errors) retry up to 4 times with exponential backoff before
+the invocation fails.
 
 **Read** (`lambdas/read.py`, behind `GET /movers`): scans the table, sorts by
 date descending, and returns the most recent 7 entries by default (override
@@ -172,13 +189,31 @@ python scripts/backfill.py 7   # seeds the last 7 trading days
 
 ### CI/CD (GitHub Actions)
 
-`.github/workflows/deploy.yml` runs on every push to `main`: it runs the
-unit test suite first (`scripts/test_ingest.py`, `scripts/test_read.py`), and
-only if those pass does it assume the `stock-movers-github-actions` IAM role
-via OIDC (no stored AWS keys) and run `terraform apply`. To use this in your
-own fork, update the account ID / repo pinned in `terraform/github_oidc.tf`
-and in the `role-to-assume` line of the workflow, then apply once manually
-(steps 1–4 above) so the OIDC role and trust exist before CI tries to use it.
+`.github/workflows/deploy.yml` runs on every push to `main`: runs the unit
+test suite first (`scripts/test_ingest.py`, `scripts/test_read.py`), and only
+if those pass, assumes the `stock-movers-github-actions` IAM role via OIDC
+(no stored AWS keys) and runs `terraform apply`. To use this in a fork,
+update the account ID / repo pinned in `terraform/github_oidc.tf` and in the
+`role-to-assume` line of the workflow, then apply once manually (steps 1–4
+above) so the OIDC role and trust exist before CI uses it.
+
+**The OIDC handshake:**
+
+1. A push lands on `main`.
+2. The `test` job runs; `deploy` only starts if it passes.
+3. GitHub Actions requests a short-lived identity token from its own OIDC
+   provider (`token.actions.githubusercontent.com`).
+4. AWS checks the token's `sub` claim against the trust policy in
+   `github_oidc.tf` — repo `stocks-serverless-pipeline` on
+   `refs/heads/main`, matched by immutable numeric account/repo IDs, not
+   names.
+5. If it matches, STS issues temporary credentials scoped to the
+   `stock-movers-github-actions` role.
+6. `terraform apply` runs using those temporary credentials.
+7. The credentials expire with the job; nothing persists afterward.
+
+Net effect: no long-lived AWS credential exists anywhere to steal — only a
+token tied to this one repo and branch that expires on its own.
 
 ## Running tests locally
 
@@ -211,73 +246,105 @@ exposed) if DynamoDB is unreachable.
 ## Error handling / robustness
 
 - **Stock API failures/rate limits**: `ingest.py` retries HTTP 429s and 5xxs
-  up to 4 times with exponential backoff before giving up; non-retryable
-  4xx errors are logged and raised immediately.
+  up to 4 times with exponential backoff (2s, 4s, 8s between attempts)
+  before giving up. Non-retryable 4xx errors are logged and raised
+  immediately.
 - **Same-day data isn't available on the free tier**: the API returns
   `NOT_AUTHORIZED` for the current day, so ingest always requests yesterday's
-  close instead — this is why the newest row on the dashboard is always one
-  day behind, not a bug in the cron or its date math.
+  close — the newest dashboard row is always one day behind by design, not
+  a bug in the cron or its date math.
 - **No market data that day** (weekend/holiday): ingest exits cleanly with
   `{"stored": false, "reason": "no market data"}` instead of erroring.
 - **Idempotent writes**: the table's partition key is the date string, so
   re-running a day's ingest overwrites rather than duplicates.
 - **Alarming**: a CloudWatch alarm fires on any `Errors` metric from the
-  ingest Lambda (`cloudwatch.tf`) — currently alarm-only, with no SNS
-  subscription wired up yet.
+  ingest Lambda (`cloudwatch.tf`):
+  ```bash
+  aws cloudwatch describe-alarms --alarm-names stock-movers-ingest-errors
+  ```
+  Alarm-only, no SNS subscription wired up yet — it changes state (`OK` /
+  `ALARM` / `INSUFFICIENT_DATA`) but doesn't notify anyone.
 
 ## Security
 
-- No AWS keys or API secrets in source control or Terraform state — the
-  Massive API key lives in Secrets Manager, set out-of-band via
-  `put-secret-value`.
-- Both Lambda execution roles are scoped to least privilege: the ingest role
-  can only `PutItem` to its own table and read its own secret; the read role
-  can only `Scan` the same table. Neither can touch the other's permissions.
-- CI/CD authenticates via GitHub OIDC (short-lived tokens, no stored AWS
-  keys), with the trust policy pinned to this repo + `main` branch by
-  immutable numeric IDs. The deploy role itself is scoped to this project's
-  resources (`stock-movers-*` ARNs) rather than `AdministratorAccess`.
+### API keys & secrets
 
-## Trade-offs / known limitations
+The Massive API key lives in AWS Secrets Manager (`secrets.tf`), never in
+source control, Terraform state, or a Lambda environment variable:
 
-- **One winner per day, not all six tickers**: per the spec, only the single
-  largest absolute mover is stored each day — the other five tickers'
-  numbers for that day aren't persisted.
-- **HTTP API has no dedicated `OPTIONS` route**: CORS is handled entirely via
-  response headers in the read Lambda rather than an API Gateway CORS
-  config, which is sufficient for the frontend's simple unauthenticated GET
-  but wouldn't cover a browser preflight for a more complex client.
-- **No dead-letter queue** on either Lambda — a persistently failing ingest
-  run relies on the CloudWatch alarm (with no subscriber wired up yet) rather
-  than an automatic retry queue.
-- **Frontend API URL is hardcoded**, not templated by Terraform — see step 5
-  of deployment. A follow-up would inject it at build/upload time instead.
-- **Terraform over CDK/Serverless Framework**: chosen for `plan`/`apply`
-  visibility — every IAM change is diffed before it lands, which matters most
-  for `github_oidc.tf` — and for not being locked into one cloud's own deploy
-  engine the way CDK/Serverless Framework (both just generate CloudFormation
-  underneath) are. Trade-off: HCL has no real functions or loops, so
-  `ingest_lambda.tf` and `read_lambda.tf` repeat structure (the assume-role
-  trust doc, the log-write permissions block) that a CDK construct could
-  deduplicate. Acceptable at 2 Lambdas; worth reconsidering at 20.
-- **DynamoDB: single partition key (`date`), no sort key, no GSI, full
-  `Scan` on read**: the only access patterns needed are "one row per day"
-  and "give me the last N sorted by date," and a GSI would double write
-  cost for a query pattern (e.g. "history for one ticker") nobody's asked
-  for. At real scale, the fix is a constant partition key with `date` as a
-  sort key, turning reads into a native `Query` instead of a full `Scan` —
-  not built now because it would solve a scale problem that doesn't exist
-  yet at 1 row/day.
-- **Ingest runs the morning after, not right after market close**: the
-  original design scheduled the cron for right after close (22:00 UTC), but
-  in practice the Massive API's free tier rejects the current day's data
-  outright (`NOT_AUTHORIZED: "Attempted to request today's data before end
-  of day"`, confirmed against the live API) — not a documented delay, an
-  authorization wall tracked in US market time. Since `resolve_date()`
-  already only ever requests the prior trading day, running the job that
-  same evening buys nothing: the data isn't obtainable yet regardless of
-  what hour it's requested. Moving the schedule to the following morning
-  doesn't change data freshness at all (it's the same "yesterday" either
-  way) and made the job's timing easier to reason about and observe. The
-  trade-off is purely cosmetic: `eventbridge.tf`'s schedule no longer maps
-  to "right after close," so that framing was removed from its comments.
+- Terraform manages only the secret's existence; the value is set
+  out-of-band via `put-secret-value`, so it never appears in state,
+  `terraform plan` output, or the Lambda console.
+- Every read is logged to CloudTrail for audit.
+- This does not protect against a compromised Lambda exfiltrating the
+  secret after fetching it — the actual containment is IAM scope (below),
+  not secrecy of the value once read.
+
+### Least-privilege IAM
+
+Each Lambda has its own role with only the permissions it needs
+(`ingest_lambda.tf`, `read_lambda.tf`):
+
+| | Ingest role | Read role |
+|---|---|---|
+| DynamoDB | `PutItem` only | `Scan` only |
+| Secrets Manager | `GetSecretValue` (its one secret) | none |
+| CloudWatch Logs | `CreateLogGroup`, `CreateLogStream`, `PutLogEvents` | same three |
+
+Neither role can touch the other's permissions — a compromised read Lambda
+has no path to write data or read the API key.
+
+### CI/CD authentication
+
+GitHub OIDC (short-lived tokens, no stored AWS keys), trust policy pinned to
+this repo + `main` branch by immutable numeric IDs. The deploy role is
+scoped to this project's resources (`stock-movers-*` ARNs), not
+`AdministratorAccess`. See the OIDC flow under
+[CI/CD](#cicd-github-actions) above.
+
+## Trade-offs & Known Limitations
+
+- **One winner per day**: Per spec, only the single largest mover is stored;
+  other tickers' daily data aren't persisted.
+- **No dead-letter queue**: Failed ingests rely on CloudWatch alarms (no SNS
+  subscriber yet).
+- **Frontend API URL is hardcoded**: Not templated by Terraform; a future
+  improvement would inject it at build time.
+- **DynamoDB: Scan instead of Query**: No sort key or GSI; works fine at 1
+  row/day, but scales to `Query` with a constant partition key + date sort
+  key if needed.
+- **Ingest runs morning after market close**: The free API doesn't authorize
+  same-day data (confirmed against live API), so running at 6 AM vs. 10 PM
+  makes no difference to freshness.
+- **Terraform over CDK**: Chosen for `plan`/`apply` visibility and
+  cloud-agnosticism; trade-off is HCL repetition in Lambda definitions
+  (acceptable at 2 functions, worth revisiting at 20+).
+- **No rate limiting on public API**: The GET `/movers` endpoint has no
+  throttling; a production version would add API Gateway usage plans to
+  prevent abuse.
+- **Market holidays not handled**: Code skips weekends but assumes US market
+  holidays (Thanksgiving, Christmas) return no data; not explicitly tested.
+- **Single region (us-east-2)**: No multi-region failover; an outage in
+  us-east-2 takes the whole system down.
+- **No Lambda versioning/rollback strategy**: Each deploy overwrites the
+  function; no easy rollback to a prior version if something breaks.
+- **Dashboard is fully public**: No authentication or authorization;
+  intentional for this demo, but not suitable for private stock data.
+
+## Troubleshooting
+
+**Q: The ingest Lambda times out.**
+A: Its configured timeout is 30s (`ingest_lambda.tf`). Worst case, 4 retry
+attempts at up to 15s each plus 2s+4s+8s of backoff is ~74s, which can
+exceed the 30s timeout before the retry logic exhausts itself. If this
+happens in practice, raise the timeout or shrink the retry budget.
+
+**Q: DynamoDB `AccessDeniedException` / `UnauthorizedException`.**
+A: Check which role logged the error — ingest and read have separate,
+disjoint permissions. Run `terraform plan` to confirm the role has the
+action it's trying to call (`PutItem` for ingest, `Scan` for read).
+
+**Q: `GET /movers` returns 500.**
+A: The client only ever sees a generic error body by design. Check
+`aws logs tail /aws/lambda/stock-movers-read --since 1h` for the actual
+traceback.
