@@ -331,20 +331,38 @@ scoped to this project's resources (`stock-movers-*` ARNs), not
 - **Dashboard is fully public**: No authentication or authorization;
   intentional for this demo, but not suitable for private stock data.
 
-## Troubleshooting
+## Tech stack
+# Tech Stack for Stocks Serverless Pipeline
+## **Cloud & Infrastructure**
+- **AWS** (Free Tier)
+  - Lambda (compute)
+  - DynamoDB (database)
+  - EventBridge (scheduling/cron)
+  - API Gateway (HTTP API)
+  - S3 (state storage + static site hosting)
+  - Secrets Manager (API key storage)
+  - CloudWatch (logging & monitoring)
+  - IAM (access control)
+## **Infrastructure as Code**
+- **Terraform** (provisioning & configuration)
+- **HCL** (Terraform configuration language)
+## **Backend/Processing**
+- **Python 3.12** (Lambda functions)
+- **Requests library** (HTTP calls to stock API)
+## **Frontend**
+- **HTML/CSS/JavaScript** (vanilla, no frameworks)
+- **Chart.js** (data visualization)
+- **S3 static website hosting**
+## **External Services**
+- **Massive API** (free-tier stock market data)
+## **CI/CD & Deployment**
+- **GitHub Actions** (continuous integration/deployment)
+- **GitHub OIDC** (authentication for AWS, no stored keys)
+- **Git/GitHub** (version control)
+## **Testing**
+- **Python unittest** (unit tests for Lambda functions)
+## **Development**
+- **AWS CLI** (credential management & AWS operations)
 
-**Q: The ingest Lambda times out.**
-A: Its configured timeout is 30s (`ingest_lambda.tf`). Worst case, 4 retry
-attempts at up to 15s each plus 2s+4s+8s of backoff is ~74s, which can
-exceed the 30s timeout before the retry logic exhausts itself. If this
-happens in practice, raise the timeout or shrink the retry budget.
 
-**Q: DynamoDB `AccessDeniedException` / `UnauthorizedException`.**
-A: Check which role logged the error — ingest and read have separate,
-disjoint permissions. Run `terraform plan` to confirm the role has the
-action it's trying to call (`PutItem` for ingest, `Scan` for read).
 
-**Q: `GET /movers` returns 500.**
-A: The client only ever sees a generic error body by design. Check
-`aws logs tail /aws/lambda/stock-movers-read --since 1h` for the actual
-traceback.
